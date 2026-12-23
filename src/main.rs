@@ -1465,7 +1465,7 @@ struct CampaignAgg {
     assisted_sessions: i32,
 }
 
-/// Software write-combining scatter, reusable for any record stream (P3b tickets/payloads).
+/// Software write-combining scatter, reusable for any record stream (dedup tickets, payloads).
 ///
 /// API: `WcSink::<T, N>::new(num_shards, enabled)`, then per record
 /// `sink.push(shard, record, &mut out)` where `out: &mut [Vec<T>]` holds one Vec per shard, and
@@ -2034,7 +2034,7 @@ fn dedup_route_legacy(event_shards: WorkerMatrix<RawEvent>, links: &LinkTable, n
     pe_workers
 }
 
-/// P3b dedup ticket: one per parsed event copy, scattered to its event_id dedup shard.
+/// Dedup ticket: one per parsed event copy, scattered to its event_id dedup shard.
 /// `ingest_s` = ingest seconds relative to `ingest_base_s`; `loc` = index of the copy's payload in its
 /// parse worker's payload array, or `LOC_NONE` when the copy is invalid (it still takes part in
 /// dedup, so an invalid earliest copy kills later valid ones).
@@ -2045,7 +2045,7 @@ struct Ticket {
     loc: u32,
 }
 
-/// P3b payload: written once, sequentially, per valid copy. Dedup losers are killed in place by
+/// Event payload: written once, sequentially, per valid copy. Dedup losers are killed in place by
 /// setting `user_id = Key::EMPTY` (never produced by `Key::from_bytes`).
 #[derive(Clone, Copy, Default)]
 struct Payload {
@@ -2329,7 +2329,7 @@ impl TicketTable {
     }
 }
 
-/// P3b Phase 2. (a) Per dedup shard: tickets the bitmap proves unique need no work at all (their
+/// Dedup phase 2. (a) Per dedup shard: tickets the bitmap proves unique need no work at all (their
 /// payload stays live); the rest go through an exact table keeping the smallest ingest, and every
 /// losing copy's payload is killed in place. (b) Each worker's payload array is scanned
 /// sequentially; live payloads are link-resolved and written once to their person shard.
