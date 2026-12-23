@@ -817,7 +817,7 @@ impl Key {
     }
 
     #[inline(always)]
-    unsafe fn eid_slice<'a>(self, arenas: &'a [EidArena]) -> &'a [u8] {
+    unsafe fn eid_slice(self, arenas: &[EidArena]) -> &[u8] {
         let w = ((self.0 >> 26) & 0xF) as usize;
         let off = ((self.0 & 0x03FF_FFFF) as usize) << 2;
         let ptr = unsafe { arenas.get_unchecked(w).buf.as_ptr().add(off) };

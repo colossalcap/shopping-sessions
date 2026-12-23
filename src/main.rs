@@ -1234,7 +1234,6 @@ fn build_link_maps(
         let mut hs = Vec::with_capacity(t);
         for tid in 0..t {
             let (lo, hi) = range_of(n, t, tid);
-            let u = u;
             let p = parent;
             hs.push(s.spawn(move || {
                 let mut buckets: Vec<Vec<(u64, u64)>> = (0..8).map(|_| Vec::new()).collect();

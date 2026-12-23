@@ -115,7 +115,7 @@ fn emit_copy(dst: &mut Vec<u8>, offset: usize, mut len: usize) {
 
 #[inline(always)]
 fn emit_copy_upto64(dst: &mut Vec<u8>, offset: usize, len: usize) {
-    debug_assert!((4..=64).contains(&len) && offset >= 1 && offset <= MAX_OFFSET);
+    debug_assert!((4..=64).contains(&len) && (1..=MAX_OFFSET).contains(&offset));
     if len <= 11 && offset < 2048 {
         dst.push(1 | (((len - 4) as u8) << 2) | (((offset >> 8) as u8) << 5));
         dst.push(offset as u8);

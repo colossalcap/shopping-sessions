@@ -154,24 +154,6 @@ fn encode_data_page_header(num_values: i32, uncomp: i32, comp: i32) -> Vec<u8> {
     encode_data_page_header_enc(num_values, uncomp, comp, 0)
 }
 
-#[allow(dead_code)]
-fn encode_data_page_header_plain_legacy(num_values: i32, payload_len: i32) -> Vec<u8> {
-    let mut t = ThriftBuf::new();
-    let mut last = 0i16;
-    t.i32_field(&mut last, 1, 0);
-    t.i32_field(&mut last, 2, payload_len);
-    t.i32_field(&mut last, 3, payload_len);
-    t.field_hdr(&mut last, 5, 12);
-    let mut dlast = 0i16;
-    t.i32_field(&mut dlast, 1, num_values);
-    t.i32_field(&mut dlast, 2, 0);
-    t.i32_field(&mut dlast, 3, 3);
-    t.i32_field(&mut dlast, 4, 3);
-    t.stop();
-    t.stop();
-    t.0
-}
-
 fn encode_def_levels_from_bitmap(bitmap: &[u8], num_rows: usize, out: &mut Vec<u8>) {
     let total_bytes = num_rows.div_ceil(8);
     let num_rle_headers = total_bytes.div_ceil(63);

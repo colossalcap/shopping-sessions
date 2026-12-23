@@ -226,7 +226,7 @@ fn main() -> io::Result<()> {
 
             line.clear();
             let eid_str = if (i & 7) == 0 {
-                let h1 = mix64((i as u64).wrapping_add(0x1111_2222_3333_4444));
+                let h1 = mix64(i.wrapping_add(0x1111_2222_3333_4444));
                 let h2 = mix64(h1 ^ 0x5555_6666_7777_8888);
                 format!("e{:016x}{:016x}", h1, h2)
             } else {
@@ -314,7 +314,7 @@ fn main() -> io::Result<()> {
             };
             line.clear();
             let clid_str = if (i & 7) == 0 {
-                let h1 = mix64((i as u64).wrapping_add(0xAAAA_BBBB_CCCC_DDDD));
+                let h1 = mix64(i.wrapping_add(0xAAAA_BBBB_CCCC_DDDD));
                 let h2 = mix64(h1 ^ 0x2222_4444_6666_8888);
                 format!("k{:016x}{:016x}", h1, h2)
             } else {
