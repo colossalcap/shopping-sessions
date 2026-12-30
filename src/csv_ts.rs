@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{RefCell, UnsafeCell};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -347,48 +347,102 @@ impl FastInterner {
 }
 
 
-// v5 long IDs: one prefix byte + 32 lowercase hex digits. Packed losslessly to
-// 128 bits, so a lookup compares two words held inline in the slot instead of
-// hashing 33 bytes and chasing the arena pointer for a memcmp.
-static HEX_SLOTS_LOG2: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(21);
+// Long user IDs are `u` followed by 32 lowercase hex digits. They pack losslessly into 128 bits, so a
+// lookup compares two words held in the slot instead of hashing 33 bytes and chasing a pointer.
+//
+// They live in a short chain of tables, each four times the size of the one before. An ID may only be
+// stored within `HEX_PROBE_LIMIT` slots of its home slot. Slots are never freed, so once that window
+// is full of other IDs it stays full and every thread moves on to the next table. That keeps one
+// canonical key per ID without a lock, whatever the number of distinct IDs.
+const HEX_TABLES: usize = 4;
+const HEX_PROBE_LIMIT: usize = 32;
+const HEX_SLOT_EMPTY: u64 = 0;
+const HEX_SLOT_BUSY: u64 = 1;
 
-/// Sizes the long-user-ID table from the input size before parsing starts.
-/// v5 data holds about one distinct long user ID per 10 KB of CSV; the table
-/// keeps load under 0.4 at that rate and still has 60% headroom before full.
+static HEX_CHAIN: [OnceLock<HexTable>; HEX_TABLES] = [const { OnceLock::new() }; HEX_TABLES];
+static HEX_FIRST_LOG2: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(21);
+
+/// Sizes the first table from the input size before parsing starts. The generated datasets hold
+/// about one distinct long user ID per 10 KB of CSV, which keeps the table under 40% full.
 pub fn size_hex_table(input_bytes: u64) {
     let want = ((input_bytes / 10_000) as usize).saturating_mul(5) / 2;
     let log2 = want.max(1 << 16).next_power_of_two().trailing_zeros().min(26);
-    HEX_SLOTS_LOG2.store(log2, Ordering::Relaxed);
+    HEX_FIRST_LOG2.store(log2, Ordering::Relaxed);
 }
 
 #[repr(C, align(32))]
 struct HexSlot {
-    key: AtomicU64, // 0 empty, 1 being written, else the canonical Key
-    hi: u64,
-    lo: u64,
-    _pad: u64,
+    key: AtomicU64, // HEX_SLOT_EMPTY, HEX_SLOT_BUSY while being written, else the canonical Key
+    hi: UnsafeCell<u64>,
+    lo: UnsafeCell<u64>,
 }
 
 struct HexTable {
-    slots: *mut HexSlot,
-    used: AtomicUsize,
+    slots: *const HexSlot,
     log2: u32,
-    limit: usize,
 }
+// Slot contents are only written by the thread that claimed the slot through `key`.
 unsafe impl Sync for HexTable {}
 unsafe impl Send for HexTable {}
 
-static HEX_TABLE: OnceLock<HexTable> = OnceLock::new();
+impl HexTable {
+    fn new(log2: u32) -> Self {
+        let layout = std::alloc::Layout::array::<HexSlot>(1 << log2).unwrap();
+        let slots = unsafe { std::alloc::alloc_zeroed(layout) as *const HexSlot };
+        assert!(!slots.is_null(), "out of memory for the user ID table");
+        Self { slots, log2 }
+    }
 
-fn hex_table() -> &'static HexTable {
-    HEX_TABLE.get_or_init(|| {
-        let log2 = HEX_SLOTS_LOG2.load(Ordering::Relaxed);
-        let n = 1usize << log2;
-        let layout = std::alloc::Layout::array::<HexSlot>(n).unwrap();
-        let ptr = unsafe { std::alloc::alloc_zeroed(layout) as *mut HexSlot };
-        assert!(!ptr.is_null());
-        HexTable { slots: ptr, used: AtomicUsize::new(0), log2, limit: n * 7 / 8 }
-    })
+    /// The table at position `level` of the chain, created on first use.
+    #[inline(always)]
+    fn at(level: usize) -> &'static Self {
+        HEX_CHAIN[level]
+            .get_or_init(|| Self::new(HEX_FIRST_LOG2.load(Ordering::Relaxed) + 2 * level as u32))
+    }
+
+    #[inline(always)]
+    fn home(&self, hash: u64) -> usize {
+        (hash >> (64 - self.log2)) as usize
+    }
+
+    /// Finds or inserts an ID, or returns None when its probe window is full of other IDs.
+    #[inline(always)]
+    fn get_or_insert(&self, probe: &HexProbe, bytes: &[u8]) -> Option<Key> {
+        let mask = (1usize << self.log2) - 1;
+        let home = self.home(probe.hash);
+        for step in 0..HEX_PROBE_LIMIT {
+            let slot = unsafe { &*self.slots.add((home + step) & mask) };
+            let mut key = slot.key.load(Ordering::Acquire);
+            if key == HEX_SLOT_EMPTY {
+                match slot.key.compare_exchange(
+                    HEX_SLOT_EMPTY,
+                    HEX_SLOT_BUSY,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => {
+                        let stored = INTERN_ARENA.with(|arena| arena.borrow_mut().alloc(bytes));
+                        let key = Key::encode_direct(stored, hash_bytes(bytes)).expect("hex key");
+                        unsafe {
+                            *slot.hi.get() = probe.hi;
+                            *slot.lo.get() = probe.lo;
+                        }
+                        slot.key.store(key.0, Ordering::Release);
+                        return Some(key);
+                    }
+                    Err(actual) => key = actual,
+                }
+            }
+            while key == HEX_SLOT_BUSY {
+                std::hint::spin_loop();
+                key = slot.key.load(Ordering::Acquire);
+            }
+            if unsafe { *slot.hi.get() == probe.hi && *slot.lo.get() == probe.lo } {
+                return Some(Key(key));
+            }
+        }
+        None
+    }
 }
 
 /// Packs 32 lowercase hex digits. None unless every byte is [0-9a-f].
@@ -439,7 +493,7 @@ fn pack_hex32(s: &[u8]) -> Option<(u64, u64)> {
 pub struct HexProbe {
     hi: u64,
     lo: u64,
-    pos: usize,
+    hash: u64,
 }
 
 /// Packs a `u` + 32 lowercase hex ID and prefetches its home slot, or None for any other shape.
@@ -449,59 +503,33 @@ pub fn hex_user_probe(s: &[u8]) -> Option<HexProbe> {
         return None;
     }
     let (hi, lo) = pack_hex32(&s[1..])?;
-    let t = hex_table();
-    let h = (hi ^ lo.rotate_left(29)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    let pos = (h >> (64 - t.log2)) as usize;
+    let hash = (hi ^ lo.rotate_left(29)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let first = HexTable::at(0);
     #[cfg(target_arch = "x86_64")]
     unsafe {
-        core::arch::x86_64::_mm_prefetch(t.slots.add(pos) as *const i8, core::arch::x86_64::_MM_HINT_T0);
+        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        _mm_prefetch(first.slots.add(first.home(hash)) as *const i8, _MM_HINT_T0);
     }
-    Some(HexProbe { hi, lo, pos })
+    Some(HexProbe { hi, lo, hash })
 }
 
 /// Canonical Key for a probed ID; `s` must be the same bytes the probe was made from.
 #[inline(always)]
 pub fn hex_user_resolve(p: &HexProbe, s: &[u8]) -> Key {
-    let t = hex_table();
-    let (hi, lo) = (p.hi, p.lo);
-    let mask = (1usize << t.log2) - 1;
-    let mut pos = p.pos;
-    loop {
-        let slot = unsafe { &*t.slots.add(pos) };
-        let mut k = slot.key.load(Ordering::Acquire);
-        if k == 0 {
-            match slot.key.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire) {
-                Ok(_) => {
-                    if t.used.fetch_add(1, Ordering::Relaxed) >= t.limit {
-                        panic!("hex user table full");
-                    }
-                    let stored = INTERN_ARENA.with(|arena| arena.borrow_mut().alloc(s));
-                    let key = Key::encode_direct(stored, hash_bytes(s)).expect("hex key");
-                    unsafe {
-                        let sp = t.slots.add(pos);
-                        (*sp).hi = hi;
-                        (*sp).lo = lo;
-                    }
-                    slot.key.store(key.0, Ordering::Release);
-                    return key;
-                }
-                Err(actual) => k = actual,
-            }
-        }
-        while k == 1 {
-            std::hint::spin_loop();
-            k = slot.key.load(Ordering::Acquire);
-        }
-        let (shi, slo) = unsafe { ((*t.slots.add(pos)).hi, (*t.slots.add(pos)).lo) };
-        if shi == hi && slo == lo {
-            return Key(k);
-        }
-        pos = (pos + 1) & mask;
-    }
+    HexTable::at(0).get_or_insert(p, s).unwrap_or_else(|| hex_user_overflow(p, s))
+}
+
+/// The first table had no room near this ID's slot: try the larger ones, then the general interner.
+#[cold]
+#[inline(never)]
+fn hex_user_overflow(p: &HexProbe, s: &[u8]) -> Key {
+    (1..HEX_TABLES)
+        .find_map(|level| HexTable::at(level).get_or_insert(p, s))
+        .unwrap_or_else(|| Key::intern_slow(s, hash_bytes(s)))
 }
 
 /// Canonical Key for a `u` + 32 lowercase hex ID, or None to use the general path.
-/// Every such string goes through this table only, so canonical keys stay unique.
+/// Every such string takes this path, so canonical keys stay unique.
 #[inline(always)]
 fn intern_hex_user(s: &[u8]) -> Option<Key> {
     let p = hex_user_probe(s)?;

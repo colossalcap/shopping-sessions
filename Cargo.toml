@@ -13,3 +13,6 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+parquet = { version = "60.3.0", default-features = false, features = ["snap"] }

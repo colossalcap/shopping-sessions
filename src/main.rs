@@ -62,8 +62,8 @@ impl Config {
             .filter(|&k| k >= 64)
             .unwrap_or(256);
         Self {
-            // SHOP_CHUNK_B (bytes, test-only) overrides the 64 KiB floor so tests can force many chunk boundaries.
-            chunk_bytes: env::var("SHOP_CHUNK_B")
+            // SHOP_CHUNK_BYTES (bytes, test-only) overrides the 64 KiB floor so tests can force many chunk boundaries.
+            chunk_bytes: env::var("SHOP_CHUNK_BYTES")
                 .ok()
                 .and_then(|v| v.parse::<usize>().ok())
                 .filter(|&b| b > 0)
