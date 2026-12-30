@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: portable
+            rustflags: -D warnings
+          # Turns on the BMI2 and AVX2 code paths that the Docker image uses.
+          - name: x86-64-v3
+            rustflags: -D warnings -C target-cpu=x86-64-v3
+    name: test (${{ matrix.name }})
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95 --profile minimal --component clippy,rustfmt && rustup default 1.95
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets
+      - run: cargo test --locked
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t shopping-sessions .
+      - name: Run it on generated data
+        run: |
+          cargo run --release --bin synth -- sample
+          mkdir -m 777 output
+          docker run --rm -e TIMING=1 -v "$PWD/sample:/data:ro" -v "$PWD/output:/output" shopping-sessions
+          test -s output/campaign_daily/part-0.parquet
+          test -s output/user_daily/part-0.parquet
