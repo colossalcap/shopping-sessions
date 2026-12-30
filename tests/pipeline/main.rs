@@ -40,7 +40,10 @@ fn matches_reference_on_random_data() {
     for seed in 0..12 {
         let ds = dataset::random(seed, 1500, false);
         let expected = reference::run(&ds.data());
-        assert!(expected.users.len() > 100 && expected.campaigns.len() > 20, "dataset is too quiet");
+        assert!(
+            expected.users.len() > 100 && expected.campaigns.len() > 20,
+            "dataset is too quiet"
+        );
         // Tiny chunks put a chunk boundary inside almost every row.
         for env in [
             &[("NCPU", "1")][..],
@@ -57,19 +60,25 @@ fn matches_reference_when_ingest_times_have_milliseconds() {
     for seed in 100..106 {
         let ds = dataset::random(seed, 1500, true);
         let expected = reference::run(&ds.data());
-        assert_eq!(run(&ds, &[("NCPU", "4"), ("SHOP_CHUNK_BYTES", "500")]), expected, "seed {seed}");
+        assert_eq!(
+            run(&ds, &[("NCPU", "4"), ("SHOP_CHUNK_BYTES", "500")]),
+            expected,
+            "seed {seed}"
+        );
     }
 }
 
 #[test]
 fn a_gap_of_exactly_thirty_minutes_continues_the_session() {
     let ds = Dataset::new();
-    ds.events(&[
-        view("e1", "u1", "1790848800000"),
-        view("e2", "u1", "1790850600000"), // 30 min later
-        view("e3", "u1", "1790852400001"), // 30 min and 1 ms later
-    ]
-    .map(|row| row.replace("1790852400001,1790852400001", "1790852400001,1790852400000")));
+    ds.events(
+        &[
+            view("e1", "u1", "1790848800000"),
+            view("e2", "u1", "1790850600000"), // 30 min later
+            view("e3", "u1", "1790852400001"), // 30 min and 1 ms later
+        ]
+        .map(|row| row.replace("1790852400001,1790852400001", "1790852400001,1790852400000")),
+    );
     let users = run(&ds, &[]).users;
     assert_eq!((users[0].sessions, users[0].events), (2, 3));
 }
@@ -83,7 +92,9 @@ fn an_empty_dataset_still_writes_both_tables() {
 #[test]
 fn many_distinct_long_user_ids() {
     let ds = Dataset::new();
-    let user = |i: u128| format!("u{:032x}", (i + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835));
+    let user = |i: u128| {
+        format!("u{:032x}", (i + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835))
+    };
     let rows: Vec<String> =
         (0..80_000).map(|i| view(&format!("e{i}"), &user(i), "2026-10-01T10:00:00Z")).collect();
     ds.events(&rows);

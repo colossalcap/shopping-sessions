@@ -32,10 +32,14 @@ pub fn run(data: &Path) -> Tables {
     let manifest: Vec<&str> = manifest.split('"').collect();
     let (start, end) = (parse_ts(manifest[3]).unwrap(), parse_ts(manifest[7]).unwrap());
 
-    let categories: HashMap<String, String> =
-        read_rows(&data.join("products.csv")).into_iter().map(|[id, category]| (id, category)).collect();
-    let channels: HashMap<String, String> =
-        read_rows(&data.join("campaigns.csv")).into_iter().map(|[id, channel]| (id, channel)).collect();
+    let categories: HashMap<String, String> = read_rows(&data.join("products.csv"))
+        .into_iter()
+        .map(|[id, category]| (id, category))
+        .collect();
+    let channels: HashMap<String, String> = read_rows(&data.join("campaigns.csv"))
+        .into_iter()
+        .map(|[id, channel]| (id, channel))
+        .collect();
     let people = link_people(&data.join("links"));
     let person = |user: &str| people.get(user).cloned().unwrap_or_else(|| user.to_string());
 
@@ -49,9 +53,8 @@ pub fn run(data: &Path) -> Tables {
         let price = price.parse::<i64>().ok().filter(|p| (1..=10_000_000).contains(p));
         let purchase = match kind.as_str() {
             "view" | "cart" => Some(None),
-            "purchase" => price.map(|p| {
-                Some((categories.get(&product).cloned().unwrap_or("unknown".into()), p))
-            }),
+            "purchase" => price
+                .map(|p| Some((categories.get(&product).cloned().unwrap_or("unknown".into()), p))),
             _ => None,
         };
         let ts = parse_ts(&ts).filter(|&ts| ts >= start && ts < end && ingest - ts <= DAY);
@@ -85,21 +88,27 @@ pub fn run(data: &Path) -> Tables {
         for session in split_sessions(events) {
             let day = session.start.div_euclid(DAY) as i32;
             let window = session.start - 7 * DAY..=session.start;
-            let recent: Vec<_> =
-                clicks.get(&person).into_iter().flatten().filter(|c| window.contains(&c.0)).collect();
+            let recent: Vec<_> = clicks
+                .get(&person)
+                .into_iter()
+                .flatten()
+                .filter(|c| window.contains(&c.0))
+                .collect();
             // Latest click wins; the smallest click ID breaks ties.
             let credited = recent.iter().max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
             let credited = credited.map_or("organic", |c| &c.2);
             let mut cell = |campaign: &str, update: &dyn Fn(&mut CampaignDay)| {
                 let channel = channels.get(campaign).map_or("organic", String::as_str);
-                update(campaigns.entry((campaign.to_string(), day)).or_insert_with(|| CampaignDay {
-                    campaign: campaign.to_string(),
-                    channel: channel.to_string(),
-                    day,
-                    sessions: 0,
-                    purchasing_sessions: 0,
-                    revenue_cents: 0,
-                    assisted_sessions: 0,
+                update(campaigns.entry((campaign.to_string(), day)).or_insert_with(|| {
+                    CampaignDay {
+                        campaign: campaign.to_string(),
+                        channel: channel.to_string(),
+                        day,
+                        sessions: 0,
+                        purchasing_sessions: 0,
+                        revenue_cents: 0,
+                        assisted_sessions: 0,
+                    }
                 }))
             };
             cell(credited, &|c| {

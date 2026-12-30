@@ -22,7 +22,8 @@ impl Dataset {
     pub fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("shopping-sessions-{}-{id}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("shopping-sessions-{}-{id}", std::process::id()));
         for dir in ["events", "clicks", "links"] {
             fs::create_dir_all(root.join("data").join(dir)).unwrap();
         }
@@ -160,7 +161,7 @@ fn user(rng: &mut Rng) -> String {
 }
 
 fn long_or_short(prefix: &str, n: u64) -> String {
-    if n % 3 == 0 { format!("{prefix}{n:032x}") } else { format!("{prefix}{n}") }
+    if n.is_multiple_of(3) { format!("{prefix}{n:032x}") } else { format!("{prefix}{n}") }
 }
 
 /// A random dataset. `subsecond_ingest` adds ingest times with milliseconds, which the compact
@@ -168,8 +169,21 @@ fn long_or_short(prefix: &str, n: u64) -> String {
 pub fn random(seed: u64, num_events: u64, subsecond_ingest: bool) -> Dataset {
     let mut rng = Rng(seed);
     let ds = Dataset::new();
-    ds.products(&["p1,shoes", "p2,hats", "p3,bags", "p4,hats", "sku-long-product,\"shoes\"", "p007,bags"]);
-    ds.campaigns(&["c_1,search", "c_2,social", "c_3,email", "spring-sale-2026,search", "\"c_9\",social"]);
+    ds.products(&[
+        "p1,shoes",
+        "p2,hats",
+        "p3,bags",
+        "p4,hats",
+        "sku-long-product,\"shoes\"",
+        "p007,bags",
+    ]);
+    ds.campaigns(&[
+        "c_1,search",
+        "c_2,social",
+        "c_3,email",
+        "spring-sale-2026,search",
+        "\"c_9\",social",
+    ]);
 
     let mut links = Vec::new();
     for _ in 0..18 {
@@ -197,17 +211,31 @@ pub fn random(seed: u64, num_events: u64, subsecond_ingest: bool) -> Dataset {
             if subsecond_ingest && rng.one_in(4) {
                 ingest += 1 + rng.below(999) as i64;
             }
-            let kind = rng.pick(&["view", "view", "cart", "purchase", "purchase", "Purchase", "refund"]);
+            let kind =
+                rng.pick(&["view", "view", "cart", "purchase", "purchase", "Purchase", "refund"]);
             let price = rng.pick(&["100", "100", "250", "10000000", "10000001", "0", "", "12x"]);
-            let product = rng.pick(&["p1", "p2", "p3", "p4", "p99", "p007", "p7", "sku-long-product", ""]);
+            let product =
+                rng.pick(&["p1", "p2", "p3", "p4", "p99", "p007", "p7", "sku-long-product", ""]);
             let who = if rng.one_in(50) { String::new() } else { user(&mut rng) };
-            let when = if rng.one_in(50) { "2026-02-30T00:00:00Z".into() } else { timestamp(&mut rng, ts) };
-            let ingested = if subsecond_ingest { ingest.to_string() } else { timestamp(&mut rng, ingest) };
+            let when = if rng.one_in(50) {
+                "2026-02-30T00:00:00Z".into()
+            } else {
+                timestamp(&mut rng, ts)
+            };
+            let ingested =
+                if subsecond_ingest { ingest.to_string() } else { timestamp(&mut rng, ingest) };
             let fields = [&id, &who, &when, &ingested, kind, product, price];
             events.push(fields.map(|f| quote(&mut rng, f)).join(","));
         }
         if rng.one_in(40) {
-            let junk = ["", "a,b,c", ",,,,,,", "e1,u1,x\"y,1,view,p1,", "a,b,c,d,e,f,g,h", "\"e1,u1,1,1,view,p1,"];
+            let junk = [
+                "",
+                "a,b,c",
+                ",,,,,,",
+                "e1,u1,x\"y,1,view,p1,",
+                "a,b,c,d,e,f,g,h",
+                "\"e1,u1,1,1,view,p1,",
+            ];
             events.push(rng.pick(&junk).to_string());
         }
     }

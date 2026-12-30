@@ -2,6 +2,8 @@
 name = "shopping-sessions"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+description = "Turns raw shopping events, ad clicks and linked user IDs into two daily Parquet tables"
 default-run = "shopping-sessions"
 
 [lints.rust]

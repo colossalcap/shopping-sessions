@@ -1,3 +1,8 @@
+//! Writes a synthetic dataset: 1 million events, 250,000 clicks and 35,000 people.
+//!
+//! The Docker build uses it to train the optimiser. It is also a quick way to try the pipeline:
+//! `cargo run --release --bin synth -- sample`
+
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -33,6 +38,20 @@ fn mix64(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// A distinct ID for every `n`: the prefix and up to eight characters of `[0-9a-z]`, nearly always all
+/// eight. Real IDs have this length, so the optimiser must see it to favour the right path.
+fn short_id(prefix: char, n: u64) -> String {
+    const COUNT: u64 = 36u64.pow(8);
+    // The factor shares no divisor with COUNT, so different numbers stay different.
+    let mut n = ((n as u128 + 1) * 1_618_033_988_749 % COUNT as u128) as u64;
+    let mut reversed = Vec::with_capacity(8);
+    while n > 0 {
+        reversed.push(char::from_digit((n % 36) as u32, 36).unwrap());
+        n /= 36;
+    }
+    std::iter::once(prefix).chain(reversed.into_iter().rev()).collect()
+}
+
 fn push_uid(out: &mut String, person: u64, dev: u64, rng: &mut Rng) {
     let q = rng.pct(200);
     if q {
@@ -45,7 +64,7 @@ fn push_uid(out: &mut String, person: u64, dev: u64, rng: &mut Rng) {
         let h2 = mix64(sel ^ 0x9E37_79B9_7F4A_7C15);
         let _ = write!(out, "u{:016x}{:016x}", sel, h2);
     } else {
-        let _ = write!(out, "u{:x}", 100_000 + idx);
+        out.push_str(&short_id('u', idx));
     }
     if q {
         out.push('"');
@@ -72,11 +91,7 @@ fn push_ts_oct(out: &mut String, sec_utc: i64, form: u64, rng: &mut Rng) {
     if form < 320 {
         let _ = write!(out, "{}", sec_utc * 1000);
     } else {
-        let off_min = if form < 420 {
-            if rng.pct(500) { 120i64 } else { -240i64 }
-        } else {
-            0i64
-        };
+        let off_min = if form < 420 { if rng.pct(500) { 120i64 } else { -240i64 } } else { 0i64 };
         let local_sec = sec_utc + off_min * 60;
         let rel_day = (local_sec - WINDOW_START_SEC).div_euclid(DAY_SEC);
         let tod = (local_sec - WINDOW_START_SEC).rem_euclid(DAY_SEC);
@@ -183,22 +198,15 @@ fn main() -> io::Result<()> {
                 let mut f = BufWriter::new(
                     File::create(out_dir.join(format!("events/part-{:03}.csv", i))).unwrap(),
                 );
-                writeln!(
-                    f,
-                    "event_id,user_id,ts,ingest_ts,event_type,product_id,price_cents"
-                )
-                .unwrap();
+                writeln!(f, "event_id,user_id,ts,ingest_ts,event_type,product_id,price_cents")
+                    .unwrap();
                 f
             })
             .collect();
         let mut line = String::with_capacity(192);
         let mut line2 = String::with_capacity(192);
         for i in 0..1_000_000u64 {
-            let p = if rng.pct(60) {
-                rng.gen_range(5)
-            } else {
-                rng.gen_range(num_people)
-            };
+            let p = if rng.pct(60) { rng.gen_range(5) } else { rng.gen_range(num_people) };
             let dev = rng.gen_range(3);
             let ts_sec = WINDOW_START_SEC + (rng.gen_range(14 * 86_400) as i64);
             let late = rng.pct(10);
@@ -230,7 +238,7 @@ fn main() -> io::Result<()> {
                 let h2 = mix64(h1 ^ 0x5555_6666_7777_8888);
                 format!("e{:016x}{:016x}", h1, h2)
             } else {
-                format!("e{:07x}", i + 1)
+                short_id('e', i)
             };
             push_field_str(&mut line, &eid_str, &mut rng);
             line.push(',');
@@ -256,11 +264,7 @@ fn main() -> io::Result<()> {
             push_field_str(&mut line, &price_str, &mut rng);
             line.push('\n');
 
-            let fidx = if rng.pct(200) {
-                0
-            } else {
-                1 + (rng.gen_range(6) as usize)
-            };
+            let fidx = if rng.pct(200) { 0 } else { 1 + (rng.gen_range(6) as usize) };
             writers[fidx].write_all(line.as_bytes())?;
 
             if rng.pct(30) {
@@ -298,11 +302,7 @@ fn main() -> io::Result<()> {
             .collect();
         let mut line = String::with_capacity(128);
         for i in 0..250_000u64 {
-            let p = if rng.pct(100) {
-                rng.gen_range(5)
-            } else {
-                rng.gen_range(num_people)
-            };
+            let p = if rng.pct(100) { rng.gen_range(5) } else { rng.gen_range(num_people) };
             let dev = rng.gen_range(3);
             let ts_sec = WINDOW_START_SEC - 7 * DAY_SEC + (rng.gen_range(21 * 86_400) as i64);
             let camp = if rng.pct(5) {
@@ -318,7 +318,7 @@ fn main() -> io::Result<()> {
                 let h2 = mix64(h1 ^ 0x2222_4444_6666_8888);
                 format!("k{:016x}{:016x}", h1, h2)
             } else {
-                format!("k{:07x}", i + 1)
+                short_id('k', i)
             };
             push_field_str(&mut line, &clid_str, &mut rng);
             line.push(',');

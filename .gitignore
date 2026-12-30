@@ -1,10 +1,4 @@
 target/
-dev/
-out/
-fixtures/
-*.zip
-scratch/bin/
-scratch/out/
-scratch/logs/
-scratch/*.log
-scratch/__pycache__/
+/data/
+/sample/
+/output/

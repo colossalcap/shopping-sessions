@@ -67,7 +67,8 @@ fn read_table<T>(dir: &Path, convert: impl Fn(Row) -> T) -> Vec<T> {
     let mut rows = Vec::new();
     for entry in fs::read_dir(dir).unwrap() {
         let file = File::open(entry.unwrap().path()).unwrap();
-        let reader = SerializedFileReader::new(file).expect("output is not a readable Parquet file");
+        let reader =
+            SerializedFileReader::new(file).expect("output is not a readable Parquet file");
         rows.extend(reader.get_row_iter(None).unwrap().map(|row| convert(row.unwrap())));
     }
     rows

@@ -1,4 +1,4 @@
-//! Minimal Snappy raw-format compressor (no external crates).
+//! A small Snappy compressor in the raw format that Parquet uses.
 //!
 //! Output: varint(uncompressed length), then literal and copy elements. Matches are found with a
 //! 4-byte hash table over absolute positions; copies use 1-byte (offset < 2048, len 4..=11) or
@@ -9,26 +9,29 @@ const MAX_OFFSET: usize = 65535;
 
 pub struct Compressor {
     table: Vec<u32>, // position + 1 of the last occurrence of a 4-byte hash; 0 = empty
+    out: Vec<u8>,
 }
 
 impl Compressor {
     pub fn new() -> Self {
-        Self { table: vec![0; 1 << HASH_BITS] }
+        Self { table: vec![0; 1 << HASH_BITS], out: Vec::new() }
     }
 
     /// Upper bound on compressed size for `n` input bytes.
-    pub fn max_len(n: usize) -> usize {
+    fn max_len(n: usize) -> usize {
         32 + n + n / 6
     }
 
-    /// Compresses `src`, appending the Snappy stream to `dst`.
-    pub fn compress(&mut self, src: &[u8], dst: &mut Vec<u8>) {
+    /// Compresses `src` and returns the Snappy stream.
+    pub fn compress(&mut self, src: &[u8]) -> &[u8] {
         let n = src.len();
+        let dst = &mut self.out;
+        dst.clear();
         dst.reserve(Self::max_len(n));
         put_varint(dst, n as u64);
         if n < 8 {
             emit_literal(dst, src);
-            return;
+            return dst;
         }
         self.table.fill(0);
         let limit = n - 4; // last position where a 4-byte load is in bounds
@@ -57,6 +60,7 @@ impl Compressor {
             i += 1 + ((i - next_emit) >> 5);
         }
         emit_literal(dst, &src[next_emit..]);
+        dst
     }
 }
 
@@ -70,7 +74,8 @@ fn hash(v: u32) -> usize {
     (v.wrapping_mul(0x1E35_A7BD) >> (32 - HASH_BITS)) as usize
 }
 
-fn put_varint(dst: &mut Vec<u8>, mut v: u64) {
+/// Appends a LEB128 variable-length number.
+pub fn put_varint(dst: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         dst.push((v as u8) | 0x80);
         v >>= 7;
@@ -194,7 +199,11 @@ mod tests {
         let mut cases: Vec<Vec<u8>> = vec![vec![], vec![7], b"abcdefg".to_vec(), vec![0; 100_000]];
         for len in [9usize, 63, 64, 65, 300, 4096, 70_000, 200_000, 1_000_000] {
             cases.push((0..len).map(|_| rnd() as u8).collect());
-            cases.push((0..len).map(|_| b"0123456789abcdefghijklmnopqrstuvwxyz"[(rnd() % 6) as usize]).collect());
+            cases.push(
+                (0..len)
+                    .map(|_| b"0123456789abcdefghijklmnopqrstuvwxyz"[(rnd() % 6) as usize])
+                    .collect(),
+            );
             let mut v = Vec::new();
             while v.len() < len {
                 v.extend_from_slice(format!("u{:x}\0\0\0", rnd() % 5000).as_bytes());
@@ -202,10 +211,9 @@ mod tests {
             cases.push(v);
         }
         for src in cases {
-            let mut out = Vec::new();
-            c.compress(&src, &mut out);
+            let out = c.compress(&src);
             assert!(out.len() <= Compressor::max_len(src.len()));
-            assert_eq!(decompress(&out), src);
+            assert_eq!(decompress(out), src);
         }
     }
 }
